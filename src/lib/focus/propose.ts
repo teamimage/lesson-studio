@@ -1,4 +1,5 @@
 import "server-only";
+import { guestOf } from "@/lib/guest";
 import { createClient } from "@/lib/supabase/server";
 import { proposeFocus } from "@/lib/ai/propose-focus";
 import { DraftError } from "@/lib/ai/draft-lesson";
@@ -26,6 +27,8 @@ export async function proposeFromLesson(lessonId: string): Promise<ProposeResult
   const f = focusDb(db);
   const { data: lesson } = await db.from("lessons").select("*, lesson_pieces(*), assignments(*)").eq("id", lessonId).maybeSingle();
   if (!lesson || lesson.status !== "approved") return { ok: false, error: "Approve the lesson record first." };
+  // A guest-taught lesson doesn't set what the student is working on.
+  if (guestOf(lesson)) return { ok: true, suggested: 0 };
   const { data: itemRows, error } = await f
     .from("focus_items")
     .select("*")

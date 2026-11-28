@@ -1,4 +1,5 @@
 import "server-only";
+import { PLAN_LOOKBACK, regularOnly } from "@/lib/guest";
 import { createClient } from "@/lib/supabase/server";
 import { withLessonPrivate, withLessonPrivateOne, withStudentPrivate, withStudentPrivateOne } from "@/lib/private-notes";
 import type { Tables } from "@/lib/supabase/types";
@@ -83,9 +84,10 @@ export async function getCurrentPlan(studentId: string): Promise<LessonFull | nu
     .eq("status", "approved")
     .order("lesson_date", { ascending: false })
     .order("approved_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return withLessonPrivateOne(supabase, data ? sortLesson(data) : null);
+    .limit(PLAN_LOOKBACK);
+  // A guest-taught lesson doesn't replace the regular teacher's list.
+  const plan = regularOnly(data)[0] ?? null;
+  return withLessonPrivateOne(supabase, plan ? sortLesson(plan) : null);
 }
 
 /** Latest lesson of any status (for the teacher's dashboard). */
@@ -112,16 +114,20 @@ export async function listDraftLessons(): Promise<(Lesson & { students: Pick<Stu
   return data ?? [];
 }
 
-/** Dates of the student's lessons up to today, any status, oldest first, no repeats. */
+/**
+ * Dates of the student's lessons up to today, any status, oldest first, no
+ * repeats. These mark out practice weeks, so a guest-taught lesson doesn't
+ * start a new one.
+ */
 export async function listLessonDates(studentId: string, today = todayISO()): Promise<string[]> {
   const supabase = await createClient();
-  const { data } = await supabase
-    .from("lessons")
-    .select("lesson_date")
-    .eq("student_id", studentId)
-    .lte("lesson_date", today)
-    .order("lesson_date");
-  return [...new Set((data ?? []).map((l) => l.lesson_date))];
+  const query = (cols: string) =>
+    supabase.from("lessons").select(cols).eq("student_id", studentId).lte("lesson_date", today).order("lesson_date");
+  let { data, error } = await query("lesson_date, guest_teacher");
+  // Before guest-teacher.sql is run there is no guest column (and no guests).
+  if (error) ({ data, error } = await query("lesson_date"));
+  const rows = regularOnly((data ?? []) as unknown as { lesson_date: string; guest_teacher?: string | null }[]);
+  return [...new Set(rows.map((l) => l.lesson_date))];
 }
 
 export async function getPracticeWeek(studentId: string, today = todayISO()): Promise<PracticeWeek> {

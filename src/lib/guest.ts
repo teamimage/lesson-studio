@@ -22,3 +22,16 @@ export function guestColumnMissing(error: { code?: string; message?: string } | 
   if (!error) return false;
   return error.code === "42703" || error.code === "PGRST204" || /guest_teacher/.test(error.message ?? "");
 }
+
+/**
+ * Guest-taught lessons stay on record but don't set practice expectations:
+ * the practice list, practice weeks, reviews and "What we're working on"
+ * keep coming from the regular teacher's lessons. Queries that pick "the
+ * lesson in force" fetch a few rows and take the first one a guest didn't teach.
+ */
+export function regularOnly<T extends { guest_teacher?: string | null }>(rows: T[] | null | undefined): T[] {
+  return (rows ?? []).filter((l) => !guestOf(l));
+}
+
+/** How many rows to fetch when only the newest regular lesson is wanted. */
+export const PLAN_LOOKBACK = 8;

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { PLAN_LOOKBACK, regularOnly } from "@/lib/guest";
 import { getViewer } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PRACTICE_BUCKET } from "@/lib/constants";
@@ -56,13 +57,14 @@ export async function createPracticeSession(input: NewPracticeInput): Promise<{ 
   const date = /^\d{4}-\d{2}-\d{2}$/.test(input.practiceDate) ? input.practiceDate : undefined;
   // The newest approved lesson up to the practice day. The review looks
   // again when it is written, in case a record was approved in between.
-  let planQuery = db.from("lessons").select("id").eq("student_id", student.id).eq("status", "approved");
+  let planQuery = db.from("lessons").select("*").eq("student_id", student.id).eq("status", "approved");
   if (date) planQuery = planQuery.lte("lesson_date", date);
-  const { data: plan } = await planQuery
+  const { data: planRows } = await planQuery
     .order("lesson_date", { ascending: false })
     .order("approved_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(PLAN_LOOKBACK);
+  // A guest-taught lesson doesn't replace the regular teacher's list.
+  const plan = regularOnly(planRows)[0] ?? null;
 
   const activity = parseActivity(input.activity).slice(0, 4 * 3600);
   const ext = /^[a-z0-9]{2,5}$/.test(input.extension) ? input.extension : "webm";

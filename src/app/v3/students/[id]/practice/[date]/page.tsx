@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PLAN_LOOKBACK, regularOnly } from "@/lib/guest";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { Shell } from "@/components/shell";
@@ -46,23 +47,24 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   const sp = await searchParams;
   const familyMode = sp.from === "family";
   const db = await createClient();
-  const [log, sessions, { data: lessonsThatDay }, { data: plan }, pinSet] = await Promise.all([
+  const [log, sessions, { data: lessonsThatDay }, { data: planRows }, pinSet] = await Promise.all([
     getPracticeLog(id, date),
     listPracticeSessions(id, 50, date),
     db.from("lessons").select("id, status").eq("student_id", id).eq("lesson_date", date),
     // The list the family was practising from that day.
     db
       .from("lessons")
-      .select("id, assignments(id, title, sort_order)")
+      .select("*, assignments(id, title, sort_order)")
       .eq("student_id", id)
       .eq("status", "approved")
       .lte("lesson_date", date)
       .order("lesson_date", { ascending: false })
       .order("approved_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .limit(PLAN_LOOKBACK),
     practicePinSet(id, db),
   ]);
+  // A guest-taught lesson doesn't replace the regular teacher's list.
+  const plan = regularOnly(planRows)[0] ?? null;
   const ticked = log?.completed_assignment_ids ?? [];
   const onPlan = (plan?.assignments ?? []).slice().sort((a, b) => a.sort_order - b.sort_order);
   const offPlan = ticked.filter((t) => !onPlan.some((a) => a.id === t));
