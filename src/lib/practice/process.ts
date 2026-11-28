@@ -22,6 +22,8 @@ import { focusDb, openFocus } from "@/lib/focus/data";
 import { QUIET_AFTER, STATUS_WORDS, type FocusItem } from "@/lib/focus/types";
 import { teachingStyleFor } from "@/lib/ai/teaching-style";
 import { gradingForStudent } from "@/lib/grading-server";
+import { gradesFor } from "@/lib/grading";
+import { keepHandGrade } from "./hand-grade";
 
 // A practice session after Stop:
 //
@@ -260,6 +262,8 @@ async function review(db: Db, s: PracticeSession): Promise<PracticeState> {
       analysis.intonation = withPrevious(withPieces, ctx.earlierIntonation);
     }
     quietFocus(analysis, ctx.focusRows);
+    // A grade the teacher or a parent set by hand stays on top of the new review.
+    analysis = keepHandGrade(s.analysis as PracticeAnalysis | null, analysis, gradesFor(ctx.grading.system));
     usage = out.usage;
   } catch (e) {
     if (e instanceof DraftError) usage = e.usage;

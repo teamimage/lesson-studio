@@ -3,6 +3,8 @@ import type { Json } from "@/lib/supabase/types";
 import { createClient } from "@/lib/supabase/server";
 import { parseActivity, tuningChecksOf, withTuningChecks, type ActivitySecond } from "./activity";
 import { reviewSession, type PracticeSession } from "./process";
+import { withHandGrade } from "./hand-grade";
+import type { PracticeAnalysis } from "./review-types";
 
 // Joining recorded practice sessions from the same day into one, for a
 // practice that was recorded in pieces (Stop pressed by mistake, a break,
@@ -141,6 +143,8 @@ export async function mergeSessions(ids: string[]): Promise<MergeResult> {
     status: "analyzing",
     error: null,
     merged_from: merged as unknown as Json,
+    // A grade set by hand on one part doesn't carry to the joined whole.
+    analysis: withoutHandGrade(keeper.analysis),
     updated_at: new Date().toISOString(),
   };
   const { data: joined, error } = await db
@@ -190,4 +194,10 @@ export async function splitSession(id: string): Promise<MergeResult> {
   }
   await shiftLogMinutes(db, s, m.rows.reduce((n, r) => n + logMinutes(r), 0) - logMinutes(s));
   return { ok: true, id: s.id };
+}
+
+function withoutHandGrade(a: Json | null): Json | null {
+  const r = a as PracticeAnalysis | null;
+  if (!r?.grade_set) return a;
+  return withHandGrade(r, null, r.grade_set.by) as unknown as Json;
 }

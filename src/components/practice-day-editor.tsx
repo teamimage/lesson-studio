@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { Button, Field, Input, Textarea, cx } from "@/components/ui";
 import { savePracticeDay } from "@/app/family/actions";
 import { unlockPracticeEdit } from "@/app/family/pin-actions";
+import { setPracticeGrades } from "@/app/family/grade-actions";
+import { LocalTime } from "@/components/local-time";
+import { GRADE_TONE, gradeMark, gradeName } from "@/lib/grading";
 
 export type EditorItem = {
   id: string;
@@ -13,6 +16,18 @@ export type EditorItem = {
   heard: boolean;
   /** Not on the list for that day (an older list); shown only while ticked. */
   offList?: boolean;
+};
+
+/** A recorded practice that day whose grade can be changed by hand. */
+export type EditorGrade = {
+  id: string;
+  startedAt: string;
+  /** The grade shown now (the hand grade when one is set). */
+  grade: string;
+  /** The review's own grade, kept under a hand grade. */
+  reviewGrade: string;
+  /** Who set the grade by hand, if anyone. */
+  setBy: "teacher" | "family" | null;
 };
 
 // The practice day page's record of what was done, open to change by the
@@ -29,7 +44,13 @@ export function PracticeDayEditor({
   pinRequired = false,
   familyMode = false,
   startEditing = false,
+  grades = [],
+  gradeChoices = [],
 }: {
+  /** Recorded practices that can be graded by hand (counted, reviewed). */
+  grades?: EditorGrade[];
+  /** The grades this student is graded with: A to F, or Pass and Fail. Empty when grades are off. */
+  gradeChoices?: readonly string[];
   /** Open straight into editing (Add practice from the calendar). */
   startEditing?: boolean;
   /** A parent PIN is set and this viewer needs it to change the record. */
@@ -58,6 +79,14 @@ export function PracticeDayEditor({
   const [pin, setPin] = useState("");
   const [unlocked, setUnlocked] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
+  const savedGrades = useMemo(() => new Map(grades.map((g) => [g.id, g.grade])), [grades]);
+  const [gradeOf, setGradeOf] = useState<Map<string, string>>(() => new Map(savedGrades));
+  const gradeChanges = grades
+    .filter((g) => gradeOf.get(g.id) !== g.grade)
+    .map((g) => {
+      const v = gradeOf.get(g.id) ?? g.grade;
+      return { sessionId: g.id, grade: v === g.reviewGrade ? null : v };
+    });
 
   function startEdit() {
     setMsg(null);
@@ -98,6 +127,7 @@ export function PracticeDayEditor({
     const m = minutes.trim() === "" ? null : Number(minutes);
     return a !== b || m !== saved.minutes || listened !== saved.listened || note.trim() !== saved.note.trim();
   }, [done, minutes, listened, note, saved]);
+  const anyChange = changed || gradeChanges.length > 0;
 
   function toggle(id: string) {
     setMsg(null);
@@ -113,18 +143,30 @@ export function PracticeDayEditor({
     const m = minutes.trim() === "" ? null : Number(minutes);
     const next = { done: [...done], minutes: m, listened, note };
     const handAdded = next.done.some((id) => !saved.done.includes(id) && !items.find((i) => i.id === id)?.heard);
+    const gradesChanged = gradeChanges.length > 0;
     start(async () => {
-      const res = await savePracticeDay({ studentId, date, ...next, pin: unlocked ?? "", familyMode });
-      if (!res.ok) {
-        setMsg({ tone: "error", text: res.error });
-        return;
+      if (changed) {
+        const res = await savePracticeDay({ studentId, date, ...next, pin: unlocked ?? "", familyMode });
+        if (!res.ok) {
+          setMsg({ tone: "error", text: res.error });
+          return;
+        }
+      }
+      if (gradesChanged) {
+        const res = await setPracticeGrades({ studentId, date, changes: gradeChanges, pin: unlocked ?? "", familyMode });
+        if (!res.ok) {
+          setSaved(next);
+          setMsg({ tone: "error", text: res.error });
+          return;
+        }
       }
       setSaved(next);
       setEditing(false);
       setMsg({
         tone: "ok",
-        text:
-          recorded && handAdded && canRegrade
+        text: gradesChanged
+          ? "Saved. The new grade shows everywhere this practice does, and stays if the practice is reviewed again."
+          : recorded && handAdded && canRegrade
             ? "Saved. The grade was written before these ticks; press Review again on the recording below to grade it with them."
             : "Saved.",
       });
@@ -137,6 +179,7 @@ export function PracticeDayEditor({
     setMinutes(saved.minutes == null ? "" : String(saved.minutes));
     setListened(saved.listened);
     setNote(saved.note);
+    setGradeOf(new Map(savedGrades));
     setEditing(false);
   }
 
@@ -250,7 +293,12 @@ export function PracticeDayEditor({
             </span>
           )}
         </div>
-        {recorded && <p className="text-sm text-muted">Started recording late? Press Edit to tick what was done before it started.</p>}
+        {recorded && (
+          <p className="text-sm text-muted">
+            Started recording late? Press Edit to tick what was done before it started
+            {gradeChoices.length > 0 && grades.length > 0 ? ", or to change the grade." : "."}
+          </p>
+        )}
       </div>
     );
   }
@@ -335,9 +383,72 @@ export function PracticeDayEditor({
         />
       </Field>
 
+      {gradeChoices.length > 0 && grades.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <h2 className="font-display text-[20px] font-semibold">Grade</h2>
+          <p className="text-sm text-muted">Disagree with the review? Tap a different grade.</p>
+          <ul className="mt-1 flex flex-col">
+            {grades.map((g, i) => {
+              const now = gradeOf.get(g.id) ?? g.grade;
+              return (
+                <li key={g.id} className="flex flex-col gap-2 border-b border-rule py-3 last:border-b-0">
+                  {grades.length > 1 && (
+                    <span className="font-medium">
+                      Practice {i + 1}, <LocalTime iso={g.startedAt} />
+                    </span>
+                  )}
+                  <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={`Grade for practice ${i + 1}`}>
+                    {gradeChoices.map((c) => {
+                      const on = now === c;
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          aria-label={gradeName(c)}
+                          onClick={() => {
+                            setMsg(null);
+                            setGradeOf((m) => new Map(m).set(g.id, c));
+                          }}
+                          className={cx(
+                            "flex h-12 w-12 items-center justify-center rounded-full font-display text-[22px] font-semibold leading-none",
+                            on ? (GRADE_TONE[c] ?? "bg-ink text-white") : "border border-rule text-muted",
+                          )}
+                        >
+                          {gradeMark(c)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-sm text-muted">
+                    {now === g.reviewGrade ? (
+                      g.reviewGrade ? "The review's grade." : "The review gave no grade."
+                    ) : (
+                      <>
+                        {g.reviewGrade ? `The review gave ${g.reviewGrade}. ` : "The review gave no grade. "}
+                        {g.reviewGrade && (
+                          <button
+                            type="button"
+                            className="text-accent-ink underline"
+                            onClick={() => setGradeOf((m) => new Map(m).set(g.id, g.reviewGrade))}
+                          >
+                            Use the review&apos;s grade
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {note_}
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" variant="plum" disabled={!changed || pending} onClick={save} className="min-h-12 disabled:opacity-50">
+        <Button type="button" variant="plum" disabled={!anyChange || pending} onClick={save} className="min-h-12 disabled:opacity-50">
           {pending ? "Saving…" : "Save"}
         </Button>
         <Button type="button" variant="secondary" disabled={pending} onClick={cancel} className="min-h-12">
