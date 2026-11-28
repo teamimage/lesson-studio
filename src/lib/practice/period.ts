@@ -1,4 +1,5 @@
 import "server-only";
+import { regularOnly } from "@/lib/guest";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, daysBetween, formatDate, parseISODate, todayISO } from "@/lib/format";
 import type { Json, Tables } from "@/lib/supabase/types";
@@ -173,12 +174,13 @@ export async function getPeriod(studentId: string, day: string, today = todayISO
       .order("started_at"),
     db
       .from("lessons")
-      .select("id, lesson_date, focus_points, assignments(id, title, kind, sort_order)")
+      // "*" so guest_teacher is read once guest-teacher.sql is run, and nothing breaks before.
+      .select("*, assignments(id, title, kind, sort_order)")
       .eq("student_id", studentId)
       .eq("status", "approved")
       .lte("lesson_date", start)
       .order("lesson_date", { ascending: false })
-      .limit(6),
+      .limit(10),
     db.from("repertoire").select("title, status").eq("student_id", studentId),
     loadRow(db, studentId, start),
   ]);
@@ -191,7 +193,8 @@ export async function getPeriod(studentId: string, day: string, today = todayISO
 
   // The plan in force: the approved lesson(s) on the opening day, or the
   // latest approved one before it if that lesson isn't approved yet.
-  const lessonsDesc = lessonsRaw ?? [];
+  // Guest-taught lessons don't set the list.
+  const lessonsDesc = regularOnly(lessonsRaw).slice(0, 6);
   const planDate = lessonsDesc[0]?.lesson_date;
   const lessons = lessonsDesc.filter((l) => l.lesson_date === planDate);
 

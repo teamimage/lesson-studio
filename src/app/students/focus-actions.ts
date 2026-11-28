@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { PLAN_LOOKBACK, regularOnly } from "@/lib/guest";
 import { requireTeacher } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/format";
@@ -118,15 +119,16 @@ export async function suggestFocus(_: FocusActionState, fd: FormData): Promise<F
   await requireTeacher();
   const studentId = clean(fd.get("student_id"));
   const db = await createClient();
-  const { data: lesson } = await db
+  const { data: rows } = await db
     .from("lessons")
-    .select("id")
+    .select("*")
     .eq("student_id", studentId)
     .eq("status", "approved")
     .order("lesson_date", { ascending: false })
     .order("approved_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(PLAN_LOOKBACK);
+  // Goals come from the regular teacher's lessons, not a guest's.
+  const lesson = regularOnly(rows)[0] ?? null;
   if (!lesson) return { error: "There's no approved lesson to read yet." };
   const out = await proposeFromLesson(lesson.id);
   if (!out.ok) return { error: out.error };

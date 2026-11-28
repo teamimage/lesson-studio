@@ -1,4 +1,5 @@
 import "server-only";
+import { PLAN_LOOKBACK, guestOf, regularOnly } from "@/lib/guest";
 import { createClient } from "@/lib/supabase/server";
 import { PRACTICE_BUCKET } from "@/lib/constants";
 import type { Json, Tables } from "@/lib/supabase/types";
@@ -416,8 +417,9 @@ async function planFor(db: Db, s: PracticeSession) {
     .lte("lesson_date", s.practice_date)
     .order("lesson_date", { ascending: false })
     .order("approved_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(PLAN_LOOKBACK)
+    // A guest-taught lesson doesn't replace the regular teacher's list.
+    .then((r) => ({ data: regularOnly(r.data)[0] ?? null }));
   if (plan) {
     if (plan.id !== s.lesson_id) await db.from("practice_sessions").update({ lesson_id: plan.id }).eq("id", s.id);
     return { data: plan };
@@ -433,17 +435,18 @@ async function planFor(db: Db, s: PracticeSession) {
  */
 export async function reviewAgainstNewList(lessonId: string): Promise<void> {
   const db = await createClient();
-  const { data: lesson } = await db.from("lessons").select("id, student_id, lesson_date, status").eq("id", lessonId).maybeSingle();
-  if (!lesson || lesson.status !== "approved") return;
-  const { data: later } = await db
+  const { data: lesson } = await db.from("lessons").select("*").eq("id", lessonId).maybeSingle();
+  // A guest-taught lesson isn't a new list: nothing to check again.
+  if (!lesson || lesson.status !== "approved" || guestOf(lesson)) return;
+  const { data: laterRows } = await db
     .from("lessons")
-    .select("lesson_date")
+    .select("*")
     .eq("student_id", lesson.student_id)
     .eq("status", "approved")
     .gt("lesson_date", lesson.lesson_date)
     .order("lesson_date", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+    .limit(PLAN_LOOKBACK);
+  const later = regularOnly(laterRows)[0] ?? null;
   let q = db
     .from("practice_sessions")
     .select("id, lesson_id, analysis")

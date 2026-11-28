@@ -1,4 +1,5 @@
 import "server-only";
+import { regularOnly } from "@/lib/guest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { withStatus } from "./rules";
@@ -122,13 +123,14 @@ export async function checklistTags(lesson: {
   const [{ data: earlier }, focus] = await Promise.all([
     db
       .from("lessons")
-      .select("lesson_date, assignments(id, title, how)")
+      .select("*, assignments(id, title, how)")
       .eq("student_id", lesson.student_id)
       .eq("status", "approved")
       .lt("lesson_date", lesson.lesson_date)
       .order("lesson_date", { ascending: false })
-      .limit(6),
+      .limit(10),
     openFocus(db, lesson.student_id),
   ]);
-  return rowTags(lesson, earlier ?? [], focus.flatMap((f) => f.do_first));
+  // Earlier lists come from the regular teacher's lessons only.
+  return rowTags(lesson, regularOnly(earlier).slice(0, 6), focus.flatMap((f) => f.do_first));
 }

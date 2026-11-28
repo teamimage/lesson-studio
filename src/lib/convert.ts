@@ -1,4 +1,5 @@
 import "server-only";
+import { PLAN_LOOKBACK, regularOnly } from "@/lib/guest";
 import { createClient } from "@/lib/supabase/server";
 import { PRACTICE_BUCKET, RECORDINGS_BUCKET } from "@/lib/constants";
 import type { Json, Tables } from "@/lib/supabase/types";
@@ -76,17 +77,18 @@ export async function lessonToPractice(
   }
 
   // The plan being practised: the newest approved lesson up to that day.
-  const { data: plan } = await db
+  const { data: planRows } = await db
     .from("lessons")
-    .select("id")
+    .select("*")
     .eq("student_id", lesson.student_id)
     .eq("status", "approved")
     .lte("lesson_date", lesson.lesson_date)
     .neq("id", lesson.id)
     .order("lesson_date", { ascending: false })
     .order("approved_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(PLAN_LOOKBACK);
+  // A guest-taught lesson doesn't replace the regular teacher's list.
+  const plan = regularOnly(planRows)[0] ?? null;
 
   const activity = parseActivity(rawActivity).slice(0, 4 * 3600);
   const lastSecond = activity.length ? activity[activity.length - 1].t + 1 : 0;
