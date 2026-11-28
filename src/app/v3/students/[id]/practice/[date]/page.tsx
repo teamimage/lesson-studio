@@ -6,7 +6,7 @@ import { Me } from "@/components/v3/me";
 import { GRADE_TONE, GradeLegend } from "@/components/grade-legend";
 import { PracticeSessionList } from "@/components/practice-session-list";
 import { PracticeJoinPanel } from "@/components/practice-join-panel";
-import { PracticeDayEditor, type EditorItem } from "@/components/practice-day-editor";
+import { PracticeDayEditor, type EditorGrade, type EditorItem } from "@/components/practice-day-editor";
 import { Card, Pill, cx } from "@/components/ui";
 import { getViewer } from "@/lib/auth";
 import { heardOnDay } from "@/lib/practice/hand-ticks";
@@ -16,7 +16,7 @@ import { capitalize, formatDate, relativeDay } from "@/lib/format";
 import { listPracticeSessions, practicePending } from "@/lib/practice/data";
 import { PendingMark } from "@/components/practice-day-popup";
 import { createClient } from "@/lib/supabase/server";
-import { gradeMark, gradeName, gradingOfStudent } from "@/lib/grading";
+import { gradeMark, gradeName, gradesFor, gradingOfStudent } from "@/lib/grading";
 
 type Params = Promise<{ id: string; date: string }>;
 type SP = Promise<{ from?: string; edit?: string }>;
@@ -78,6 +78,18 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   const minutes = log?.minutes ?? Math.round(sessions.reduce((n, s) => n + (s.playing_seconds ?? 0), 0) / 60);
   const grades = sessions.map((s) => s.review?.grade).filter(Boolean);
   const nothing = !log && sessions.length === 0;
+  // Reviewed, counted practices: the teacher or a parent can change the grade by hand.
+  const gradeChoices = gradesFor(gradingOfStudent(student).system);
+  const gradable: EditorGrade[] = sessions
+    .filter((s) => s.status === "done" && s.review?.counted && s.counted !== false)
+    .sort((a, b) => a.started_at.localeCompare(b.started_at))
+    .map((s) => ({
+      id: s.id,
+      startedAt: s.started_at,
+      grade: s.review?.grade ?? "",
+      reviewGrade: s.review?.grade_set ? s.review.grade_set.review_grade : (s.review?.grade ?? ""),
+      setBy: s.review?.grade_set?.by ?? null,
+    }));
   const states = sessions.map((s) => practicePending(s));
   const processing = states.filter((p) => p === "processing").length;
   const stuck = states.filter((p) => p === "stuck").length;
@@ -155,6 +167,8 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
             pinRequired={pinSet && (!isTeacher || familyMode)}
             familyMode={familyMode}
             startEditing={sp.edit === "1"}
+            grades={gradable}
+            gradeChoices={gradeChoices}
             initial={{
               done: ticked,
               minutes: log?.minutes ?? null,

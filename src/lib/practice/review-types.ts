@@ -58,6 +58,12 @@ export type PracticeAnalysis = {
   grading?: { system: GradingSystem; standard: GradingStandard };
   /** One short line on why the session got that grade. */
   grade_reason?: string;
+  /**
+   * The teacher or a parent changed the grade by hand. The review's own grade
+   * and reason are kept here so "Use the review's grade" can bring them back,
+   * and a later review (Review again) keeps the hand grade on top.
+   */
+  grade_set?: { by: "teacher" | "family"; at: string; review_grade: PracticeGrade | ""; review_reason: string };
   not_counted_reason: string;
   summary: string;
   items: PracticeItem[];
